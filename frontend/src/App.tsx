@@ -610,7 +610,7 @@ function App() {
               onDelete={deleteVisualisation}
             />
           ) : activePage === "ML / AI Models" ? (
-            <MLModels />
+            <MLModels  datasets={datasets}  />
           ) : (
             <ModulePlaceholder page={activePage} />
           )}
