@@ -30,22 +30,12 @@ def run_inference(
     model_id: str,
     dataframe: pd.DataFrame,
 ) -> InferenceResult:
-    """
-    Load a stored model and generate predictions or cluster assignments.
 
-    Workflow:
-    1. Validate the incoming dataset.
-    2. Load the stored model and metadata.
-    3. Validate the stored model configuration.
-    4. Select features in their original training order.
-    5. Apply the saved preprocessing pipeline.
-    6. Generate predictions or cluster assignments.
-    7. Validate and return the inference results.
+    if not isinstance(model_store, ModelStore):
+        raise InferenceError(
+            "A valid ModelStore instance is required."
+        )
 
-    Models must expose predict() to support inference.
-    """
-
-    # 1. Validate input dataset
     if not isinstance(dataframe, pd.DataFrame):
         raise InferenceError(
             "Inference input must be a pandas DataFrame."
@@ -69,7 +59,6 @@ def run_inference(
             "All inference column names must be strings."
         )
 
-    # 2. Load stored model
     try:
         stored = model_store.load_model(model_id)
 
@@ -99,7 +88,6 @@ def run_inference(
             "Stored model artifact is missing."
         )
 
-    # 3. Validate model metadata
     algorithm = metadata.get("algorithm")
     task = metadata.get("task")
     feature_names = metadata.get("feature_names")
@@ -131,7 +119,6 @@ def run_inference(
             "Stored model metadata contains duplicate feature names."
         )
 
-    # 4. Validate and select required features
     missing_features = [
         feature
         for feature in feature_names
@@ -145,68 +132,76 @@ def run_inference(
 
     X = dataframe.loc[:, feature_names].copy()
 
-    # 5. Apply saved preprocessing pipeline
     try:
         if preprocessing_pipeline is not None:
             X_processed = preprocessing_pipeline.transform(X)
+
         else:
-            X_processed = X.to_numpy()
+            X_processed = X.copy()
 
     except Exception as exc:
         raise InferenceError(
             f"Feature preprocessing failed: {exc}"
         ) from exc
 
-    # Convert transformed features to a consistent estimator input.
-    if isinstance(X_processed, pd.DataFrame):
-        X_processed = X_processed.to_numpy()
-
-    elif hasattr(X_processed, "toarray"):
+    if hasattr(X_processed, "toarray"):
         X_processed = X_processed.toarray()
 
-    try:
+    if isinstance(X_processed, pd.DataFrame):
+        X_processed = X_processed.copy()
+
+    else:
         X_processed = np.asarray(X_processed)
 
-    except Exception as exc:
-        raise InferenceError(
-            f"Could not convert processed features into an array: {exc}"
-        ) from exc
+    if isinstance(X_processed, pd.DataFrame):
+        values = X_processed.to_numpy()
+    else:
+        values = X_processed
 
-    if X_processed.ndim != 2:
+    if values.ndim != 2:
         raise InferenceError(
             "Processed inference features must be two-dimensional."
         )
 
-    if X_processed.shape[0] != len(dataframe):
+    if values.shape[0] != len(dataframe):
         raise InferenceError(
             "Preprocessing returned an unexpected number of observations."
         )
 
-    if X_processed.shape[1] == 0:
+    if values.shape[1] == 0:
         raise InferenceError(
             "Preprocessing produced no usable features."
         )
 
-    if not np.issubdtype(X_processed.dtype, np.number):
+    if not np.issubdtype(values.dtype, np.number):
         raise InferenceError(
             "Processed inference features must be numeric."
         )
 
-    if not np.isfinite(X_processed).all():
+    if not np.isfinite(values).all():
         raise InferenceError(
             "Processed inference features contain non-finite values."
         )
 
-    # 6. Check inference capability
     if not callable(getattr(model, "predict", None)):
         raise InferenceError(
             f"The stored {algorithm} model does not support "
             "predict-based inference."
         )
 
-    # 7. Generate predictions or cluster assignments
     try:
-        predictions = model.predict(X_processed)
+        # Preserve feature names for estimators fitted on DataFrames.
+        # Use NumPy arrays for estimators fitted on arrays.
+        if hasattr(model, "feature_names_in_"):
+            estimator_input = pd.DataFrame(
+                values,
+                columns=model.feature_names_in_,
+                index=X.index,
+            )
+        else:
+            estimator_input = values
+
+        predictions = model.predict(estimator_input)
 
     except Exception as exc:
         raise InferenceError(
@@ -225,14 +220,12 @@ def run_inference(
             "Model returned an unexpected number of predictions."
         )
 
-    # 8. Validate prediction values
     if predictions.dtype.kind in {"f", "c"}:
         if not np.isfinite(predictions).all():
             raise InferenceError(
                 "Model returned non-finite predictions."
             )
 
-    # 9. Return structured inference results
     return InferenceResult(
         model_id=model_id,
         algorithm=algorithm,
