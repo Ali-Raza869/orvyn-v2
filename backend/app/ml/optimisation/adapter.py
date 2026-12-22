@@ -373,7 +373,7 @@ def optimise_registered_regression(
         best_parameters=best_parameters,
         best_score=float(best_score),
         scoring=scoring,
-        best_estimator=final_result.model,
+        best_estimator=final_result,
         preprocessing_pipeline=final_preprocessing.pipeline,
         feature_names=final_preprocessing.feature_names,
         results=results,
